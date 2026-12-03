@@ -52,6 +52,7 @@ test('BM filters combine all dimensions, include unknown values, and search prof
  assert(app.bms().includes('data-action="bm:BM-A"'));assert(!app.bms().includes('data-action="bm:BM-B"'));
  app.setFilters({apiStatus:'Desativada'});assert(!app.bms().includes('data-action="bm:BM-A"'));
  app.setFilters({capacity:'0'});assert(!app.bms().includes('data-action="bm:BM-A"'));
+ app.setFilters({stock:'Em estoque'});assert(app.bms().includes('data-action="bm:BM-A"'));assert(!app.bms().includes('data-action="bm:BM-B"'));
  state.bms[0].apiStatus=null;app.setFilters({apiStatus:'Não informado'});assert(app.bms().includes('data-action="bm:BM-A"'));
 });
 

@@ -6,6 +6,7 @@ import { farmCommand,publishCommand,connected } from './farm.mjs';
 import { externalFarm,attachFarm,externalFarmCommand } from './farm-bridge.mjs';
 import { renderFarm } from './farm/farm-render.mjs';
 import { lookupFarmCnpj } from './farm/farm-cnpj.mjs';
+import { mailConfigured, createMailbox, syncMailbox, inbox, readMessage, receiveMail } from './mail.mjs';
 
 const json=(data,status=200,headers={})=>Response.json(data,{status,headers:{'Cache-Control':'no-store',...headers}});
 function secure(response,panel=true){const r=new Response(response.body,response);for(const [k,v] of Object.entries({'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Permissions-Policy':'camera=(), microphone=(), geolocation=()','Strict-Transport-Security':'max-age=31536000'}))r.headers.set(k,v);if(panel){r.headers.set('X-Frame-Options','DENY');r.headers.set('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");}return r;}
@@ -15,6 +16,8 @@ function userView(state,actor,env,now){
   copy.people=copy.people.map(({passwordHash,credentialVersion,planHistory,...p})=>p);
   copy.profiles=copy.profiles.map(({vault,...p})=>({...p,hasPassword:!!vault}));
   copy.integrations={cloudflare:externalFarm(env)?state.farm.available===true:connected(env),vault:/^[a-f0-9]{64}$/i.test(env.VAULT_KEY||'')};
+  copy.integrations.mail=mailConfigured(env);
+  copy.mailboxes=copy.mailboxes.filter(m=>actor.role==='admin'||m.owner===actor.id).map(({zoneId,ruleId,...m})=>m);
   copy.serverPayroll={};
   for(const p of state.people)if(actor.role==='admin'||p.id===actor.id){copy.serverPayroll[p.id]={};for(const month of Object.keys(p.payPlans||{})){const q=payroll(state,p.id,month,now);if(actor.role!=='admin'){q.hours=q.normalHours;q.amount=q.normalAmount;q.extra=0;q.extraAmount=0;q.overtimeRate=null;q.overtimePending=false;q.plan={...q.plan,overtimeRate:null};}copy.serverPayroll[p.id][month]=q;}}
   if(actor.role==='admin')return copy;
@@ -41,6 +44,10 @@ async function api(request,env){
   const url=new URL(request.url),path=url.pathname,method=request.method,now=Date.now();
   assert(env.DB,'Banco de dados não configurado.',503);
   if(path==='/api/health'&&method==='GET'){await env.DB.prepare('SELECT id FROM workspace WHERE id=1').first();return json({ok:true});}
+  if(path==='/api/mail-receive'&&method==='POST'){
+    assert(env.EMAIL_WEBHOOK_SECRET?.length>=32&&digest(request.headers.get('authorization')||'')===digest('Bearer '+env.EMAIL_WEBHOOK_SECRET),'Acesso não autorizado.',401);
+    return json(await receiveMail(env,await readBody(request)));
+  }
   if(method!=='GET')originCheck(request,env);
   const {state}=await loadState(env.DB);
   if(path==='/api/setup-status'&&method==='GET')return json({required:!state.admin,configured:!!env.BOOTSTRAP_TOKEN&&/^[a-f0-9]{64}$/i.test(env.VAULT_KEY||'')});
@@ -78,11 +85,31 @@ async function api(request,env){
     const current=(await loadState(env.DB)).state;actorCheck(current,actor);const p=ownerCheck(current.profiles.find(p=>p.id===d.id),actor);return json({password:await unseal(p.vault,p.id,env)});
   }
   if(path==='/api/cnpj'&&method==='POST'){await throttle(env.DB,'cnpj:'+actor.id,10,60000);const d=await readBody(request);return json(await lookupFarmCnpj(d.cnpj));}
+  if(path==='/api/mail-inbox'&&method==='GET')return json(await inbox(env,actor,url.searchParams.get('mailbox'),url.searchParams.get('before')||''));
+  if(path==='/api/mail-message'&&method==='POST'){const d=await readBody(request);return json({message:await readMessage(env,actor,d.id)});}
+  if(path==='/api/mailbox'&&method==='POST'){
+    await throttle(env.DB,'mailbox:'+actor.id,20,60000);const d=await readBody(request);
+    assert(env.VERCEL_ENV!=='preview','Ative e-mails somente no ambiente de produção.',409);
+    if(externalFarm(env))await attachFarm(env,actor,state);
+    assert(state.farm.writable!==false,'A Farm está disponível somente para consulta.',409);
+    const existing=state.mailboxes.find(m=>m.id===d.id);
+    if(d.id)ownerCheck(existing,actor);
+    const domain=state.farm.domains.find(x=>x.id===(existing?.domainId||d.domainId));
+    assert(domain?.active,'Selecione um domínio ativo da Farm.');
+    assert(actor.role==='admin'||domain.owner===actor.id||state.farm.sites.some(s=>s.domain_id===domain.id&&s.owner===actor.id),'Este domínio não está vinculado à sua operação.',403);
+    const result=d.id?await syncMailbox(env,actor,d.id):await createMailbox(env,actor,domain,d.local);
+    return stateResponse(env,actor,{result});
+  }
   if(path==='/api/command'&&method==='POST'){
     await throttle(env.DB,'command:'+actor.id,120,60000);const d=await readBody(request);
     assert(typeof d.cmd==='string'&&d.cmd.length<80&&(!d.id||typeof d.id==='string'),'Comando inválido.');
-    if(externalFarm(env)&&d.cmd.startsWith('farm-')){const result=await externalFarmCommand(env,actor,state,d,request.headers.get('x-request-id'));return stateResponse(env,actor,{result});}
+    if(externalFarm(env)&&d.cmd.startsWith('farm-')){
+      const result=await externalFarmCommand(env,actor,state,d,request.headers.get('x-request-id'));
+      if(d.cmd==='farm-domain'&&!d.id){try{await attachFarm(env,actor,state);const domain=state.farm.domains.find(x=>x.id===result.id);if(domain)result.mail=await createMailbox(env,actor,domain);}catch{result.mailPending=true;}}
+      return stateResponse(env,actor,{result});
+    }
     const result=await mutate(env.DB,actor.id,request.headers.get('x-request-id'),digest(JSON.stringify(d)),async current=>d.cmd.startsWith('farm-')?farmCommand(current,actor,d.cmd,d.id,d.data||{},env,now):command(current,actor,d.cmd,d.id,d.data||{},env,now));
+    if(d.cmd==='farm-domain'&&!d.id){try{const current=(await loadState(env.DB)).state;result.mail=await createMailbox(env,actor,current.farm.domains.find(x=>x.id===result.id));}catch{result.mailPending=true;}}
     return stateResponse(env,actor,{result},d.cmd.startsWith('farm-'));
   }
   if(path==='/api/farm-publish'&&method==='POST'){

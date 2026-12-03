@@ -16,13 +16,15 @@
     "setup": "node scripts/setup.mjs",
     "db:migrate": "node scripts/migrate-postgres.mjs",
     "build": "node scripts/build-vercel.mjs",
-    "deploy:farm": "wrangler deploy --config wrangler.farm.json"
+    "deploy:farm": "wrangler deploy --config wrangler.farm.json",
+    "deploy:mail": "wrangler deploy --config wrangler.mail.json"
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.5.15",
     "wrangler": "4.157.0"
   },
   "dependencies": {
-    "@neondatabase/serverless": "^1.2.0"
+    "@neondatabase/serverless": "^1.2.0",
+    "postal-mime": "2.7.3"
   }
 }

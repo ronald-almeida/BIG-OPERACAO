@@ -1,6 +1,6 @@
 import { assert } from './security.mjs';
 
-const arrays=['people','profiles','bms','proxies','costs','sales','events','tasks','journal'];
+const arrays=['people','profiles','bms','proxies','costs','sales','events','tasks','journal','mailboxes'];
 export function emptyState(){return {version:1,payrollVersion:1,overtimeVersion:1,admin:null,...Object.fromEntries(arrays.map(k=>[k,[]])),sessions:{},settings:{mode:'variable',fixed:60,min:45,max:75,grace:2,stuck:7},farm:{domains:[],sites:[],history:[],version:1}};}
 export function flatten(state){
   const rows=new Map();const add=(collection,id,data)=>rows.set(collection+'\0'+id,{collection,id,data:JSON.stringify(data)});

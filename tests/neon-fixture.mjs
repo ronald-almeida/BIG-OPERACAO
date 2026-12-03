@@ -17,6 +17,8 @@ export async function database() {
   ],{...options,fullResults:true}).then(r=>r.slice(1));
   const source=await readFile(new URL('../migrations/postgres/0001_core.sql',import.meta.url),'utf8');
   await transaction([{sql:'DO $schema$ BEGIN '+source+' END; $schema$'}]);
+  const mail=await readFile(new URL('../migrations/postgres/0002_mail.sql',import.meta.url),'utf8');
+  await transaction([{sql:'DO $schema$ BEGIN '+mail+' END; $schema$'}]);
   const query=async(text,args)=>(await transaction([{sql:text,args}]))[0];
   return {...postgresAdapter({query,transaction}),pg:{query}};
 }

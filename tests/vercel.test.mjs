@@ -20,7 +20,7 @@ test('PostgreSQL migration is repeatable and refuses a modified applied migratio
   const sql={query:(text,args=[])=>({text,args,then:(a,b)=>pg.query(text,args).then(a,b)}),transaction:queries=>pg.transaction(async tx=>{const out=[];for(const q of queries)out.push(await tx.query(q.text,q.args));return out;})};
   try{
     await migrate(sql);await migrate(sql);
-    assert.equal((await pg.query('SELECT count(*)::int AS n FROM schema_migrations')).rows[0].n,1);
+    assert.equal((await pg.query('SELECT count(*)::int AS n FROM schema_migrations')).rows[0].n,2);
     await pg.query("UPDATE schema_migrations SET checksum='changed'");
     await assert.rejects(migrate(sql),/checksum mismatch/);
   }finally{await pg.close();}

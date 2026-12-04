@@ -1,4 +1,4 @@
-import sanitizeHtml from 'sanitize-html';
+import sanitizeHtml from './generated/mail-sanitizer.cjs';
 
 export const MAIL_BODY_LIMIT = 4 * 1024 * 1024;
 export const MAIL_PART_LIMIT = 2 * 1024 * 1024;

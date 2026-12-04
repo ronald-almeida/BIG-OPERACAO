@@ -30,6 +30,8 @@ O painel mantém endereços no Neon e mensagens em `mail_messages`, consultadas 
 
 ## Verificação
 
+O `postinstall` e o build geram `src/generated/mail-sanitizer.cjs` com esbuild a partir da versão fixada de `sanitize-html`. Isso mantém o sanitizador atual compatível com o carregador instrumentado da Vercel, sem depender de `require(ESM)`. O build também importa a API com essa funcionalidade desativada antes de publicar.
+
 `npm test` inclui permissões, paginação, deduplicação, webhook autenticado, MIME multipart (texto/HTML, CID e anexos), códigos após 100 mil caracteres, isolamento de conteúdo e conflitos de Cloudflare. A restauração PostgreSQL verifica HTML e anexos. Execute também `TEST_DATABASE=postgres node --test tests/mail.test.mjs` no shell apropriado. `wrangler deploy --config wrangler.mail.json --dry-run` valida o pacote sem publicar.
 
 Referências oficiais: [Email Routing](https://developers.cloudflare.com/api/resources/email_routing/), [handler de e-mail](https://developers.cloudflare.com/email-service/api/route-emails/email-handler/).

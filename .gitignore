@@ -10,3 +10,4 @@ dist/
 .vercel/
 vercel-static/*
 !vercel-static/.gitkeep
+src/generated/mail-sanitizer.cjs

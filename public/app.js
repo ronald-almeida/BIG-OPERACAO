@@ -354,6 +354,14 @@ function farmAddress(s){const d=farmDomain(s.domain_id);return d?farmUrl(s,d):''
 function farmStatus(s){if(!farmDomain(s.domain_id)?.active&&s.snapshot)return 'Domínio inativo';if(s.snapshot&&s.snapshot.version!==s.version)return 'Alterações em rascunho';return ({draft:'Rascunho',provisioning:'HTTPS pendente',ready:'Publicado',error:'Erro na publicação'})[s.status]||'Rascunho'}
 
 let mailUI={selected:null,messages:[],message:null,next:null,loading:false,error:'',form:false};
+function mailMessageView(message,box){
+ const sender=message.sender_name||message.sender,src='/api/mail-content?id='+encodeURIComponent(message.id),files=(message.attachments||[]).filter(a=>!a.inline);
+ const header='<div class="bo-mail-heading"><h3>'+esc(message.subject)+'</h3><div class="bo-mail-sender"><span class="bo-mail-avatar" aria-hidden="true">'+esc(sender.slice(0,1).toUpperCase())+'</span><div><strong>'+esc(sender)+'</strong>'+(message.sender_name?'<small>'+esc(message.sender)+'</small>':'')+'<small>Para: '+esc(box.address)+'</small></div><time>'+new Date(Number(message.received)).toLocaleString('pt-BR')+'</time></div></div>';
+ const tabs=message.hasHtml?'<div class="bo-mail-tools" role="group" aria-label="Formato da mensagem">'+action('E-mail formatado','mail-visual',mailUI.textOnly?'bo-quiet':'bo-primary')+action('Texto','mail-text',mailUI.textOnly?'bo-primary':'bo-quiet')+'</div>':'';
+ const body=message.hasHtml&&!mailUI.textOnly?'<iframe class="bo-mail-frame" title="Conteúdo do e-mail" src="'+esc(src)+'" sandbox="allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer"></iframe>':'<pre class="bo-mail-content">'+esc(message.body||'(Sem conteúdo de texto)')+'</pre>';
+ const attachments=files.length?'<div class="bo-mail-attachments"><strong>Anexos · '+files.length+'</strong><div>'+files.map(a=>'<a class="bo-mail-file" href="/api/mail-attachment?id='+encodeURIComponent(message.id)+'&amp;index='+a.index+'" download><span>'+esc(a.filename)+'</span><small>'+Math.max(1,Math.ceil(a.size/1024))+' KB · Baixar</small></a>').join('')+'</div></div>':'';
+ return header+tabs+body+attachments;
+}
 const mailStatus=m=>({active:'Conectado',pending:'Aguardando ativação',error:'Atenção'})[m.status]||'Aguardando ativação';
 function farmEmails(){
  const boxes=state.mailboxes||[],box=boxes.find(m=>m.id===mailUI.selected),domains=state.farm.domains.filter(d=>d.active),message=mailUI.message;
@@ -363,9 +371,9 @@ function farmEmails(){
  let content='<div class="bo-empty">'+boIcon('mail')+'<h3>Caixa de entrada</h3><p>Selecione um endereço para receber e ler suas mensagens.</p></div>';
  if(box){
   const status=box.status==='active'?'':('<div class="bo-note">'+esc(box.error||'Este endereço aguarda a ativação do recebimento na Cloudflare.')+' '+action('Conectar e-mail','mail-sync:'+box.id)+'</div>');
-  content=panel(esc(box.address),status+(mailUI.error?'<div class="bo-error bo-pad" role="alert">'+esc(mailUI.error)+'</div>':'')+(mailUI.loading?'<div class="bo-empty" role="status">Consultando mensagens…</div>':message?'<div class="bo-pad"><h3>'+esc(message.subject)+'</h3><p class="bo-sub">De: '+esc(message.sender)+' · '+new Date(Number(message.received)).toLocaleString('pt-BR')+'</p></div><pre class="bo-mail-content">'+esc(message.body)+'</pre>':mailUI.messages.length?table(['Remetente / assunto','Recebido',''],mailUI.messages.map(m=>'<tr><td class="bo-mail-subject"><strong>'+esc(m.subject)+'</strong><small>'+esc(m.sender)+'</small></td><td>'+new Date(Number(m.received)).toLocaleString('pt-BR')+'</td><td>'+action('Ler','mail-read:'+m.id,'bo-quiet')+'</td></tr>')):'<div class="bo-empty"><h3>Nenhuma mensagem por aqui</h3><p>'+(box.status==='active'?'As próximas mensagens aparecerão nesta caixa.':'Conecte este endereço para começar a receber.')+'</p></div>')+(mailUI.next&&!message?'<div class="bo-pad">'+action('Carregar mais','mail-next')+'</div>':''),message?action('Voltar à caixa','mail-back'):action('Receber e-mail','mail-reload','bo-primary'));
+  content=panel(esc(box.address),status+(mailUI.error?'<div class="bo-error bo-pad" role="alert">'+esc(mailUI.error)+'</div>':'')+(mailUI.loading?'<div class="bo-empty" role="status">Consultando mensagens…</div>':message?mailMessageView(message,box):mailUI.messages.length?table(['Remetente / assunto','Recebido',''],mailUI.messages.map(m=>'<tr><td class="bo-mail-subject"><strong>'+esc(m.subject)+'</strong><small>'+esc(m.sender)+'</small></td><td>'+new Date(Number(m.received)).toLocaleString('pt-BR')+'</td><td>'+action('Ler','mail-read:'+m.id,'bo-quiet')+'</td></tr>')):'<div class="bo-empty"><h3>Nenhuma mensagem por aqui</h3><p>'+(box.status==='active'?'As próximas mensagens aparecerão nesta caixa.':'Conecte este endereço para começar a receber.')+'</p></div>')+(mailUI.next&&!message?'<div class="bo-pad">'+action('Carregar mais','mail-next')+'</div>':''),message?action('Voltar à caixa','mail-back'):action('Receber e-mail','mail-reload','bo-primary'));
  }
- return intro+form+'<div class="bo-mail-layout"><div>'+list+'</div><div>'+content+'</div></div><p class="bo-sub">Recebimento de mensagens em texto. Anexos e envio de e-mails não estão disponíveis nesta caixa.</p>';
+ return intro+form+'<div class="bo-mail-layout"><div>'+list+'</div><div>'+content+'</div></div><p class="bo-sub">E-mails com imagens, formatação e anexos. Limite de recebimento: 2 MB por mensagem.</p>';
 }
 async function loadInbox(id,append=false){
  const user=signedUser?.id;mailUI.selected=id;mailUI.message=null;mailUI.loading=true;mailUI.error='';if(!append)mailUI.messages=[];render();
@@ -377,8 +385,9 @@ async function mailHandle(cmd,id){
  if(cmd==='mail-new'){mailUI.form=true;render();return;}
  if(cmd==='mail-cancel'){mailUI.form=false;render();return;}
  if(cmd==='mail-back'){mailUI.message=null;render();return;}
+ if(cmd==='mail-text'||cmd==='mail-visual'){mailUI.textOnly=cmd==='mail-text';render();return;}
  if(cmd==='mail-open'||cmd==='mail-reload'||cmd==='mail-next'){await loadInbox(id||mailUI.selected,cmd==='mail-next');return;}
- if(cmd==='mail-read'){const user=signedUser?.id,result=await apiRequest('mail-message',{id});if(signedUser?.id===user){mailUI.message=result.message;render();}return;}
+ if(cmd==='mail-read'){const user=signedUser?.id,boxId=mailUI.selected,result=await apiRequest('mail-message',{id});if(signedUser?.id===user&&mailUI.selected===boxId){mailUI.message=result.message;mailUI.textOnly=false;render();}return;}
  if(cmd==='mail-sync'){const result=await apiRequest('mailbox',{id});accept(result);notice=result.result.status==='active'?'E-mail conectado.':result.result.error||'A conexão com a Cloudflare ainda está pendente.';render();}
 }
 
@@ -597,7 +606,7 @@ async function refresh(force=false){
  if((busy&&!force)||refreshing||!role||document.hidden)return;refreshing=true;
  const epoch=changeEpoch,includeFarm=force||Date.now()>=farmNextRefresh;
  const query=includeFarm?(state.farm.revision!==undefined&&!force?'state?farmRevision='+encodeURIComponent(state.farm.revision):'state'):'state?farm=0';
- try{const result=await apiRequest(query);if(epoch!==changeEpoch)return;accept(result);connectionError();if(!root.querySelector('form')&&!document.activeElement?.matches?.('input,select,textarea'))render();else tickDisplay();}
+ try{const result=await apiRequest(query);if(epoch!==changeEpoch)return;accept(result);connectionError();const readingMail=page==='farm'&&farmUI.tab==='emails'&&mailUI.message;if(!readingMail&&!root.querySelector('form')&&!document.activeElement?.matches?.('input,select,textarea'))render();else tickDisplay();}
  catch(error){if(epoch!==changeEpoch)return;if(error.status===401){role=null;signedUser=null;clearCredentials();notice=error.message;render();}else connectionError('Conexão interrompida. Tentando atualizar novamente…');}
  finally{refreshing=false;}
 }

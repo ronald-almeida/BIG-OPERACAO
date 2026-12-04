@@ -5,6 +5,9 @@ import { mutate,loadState } from '../src/store.mjs';
 import { createMailbox,provisionMailbox,receiveMail,inbox,readMessage,mailAddress } from '../src/mail.mjs';
 import receiver,{plainMail} from '../src/mail-worker.mjs';
 import worker from '../src/worker.mjs';
+import { digest } from '../src/security.mjs';
+import { sanitizeMail } from '../src/mail-content.mjs';
+import { richEmail, testImage } from './mail-fixture.mjs';
 const database=process.env.TEST_DATABASE==='postgres'?(await import('./postgres-fixture.mjs')).database:sqliteDatabase;
 const admin={id:'ADMIN',role:'admin',name:'Admin'},alice={id:'EMP-A',role:'employee',name:'Alice'},bob={id:'EMP-B',role:'employee',name:'Bob'};
 const domain={id:'FDM-A',hostname:'example.com',active:true,owner:alice.id};
@@ -64,4 +67,48 @@ test('email worker decodes MIME, strips executable markup and propagates tempora
  assert.equal(sent[0].deliveryId,sent[1].deliveryId);assert(sent[0].text.includes('123456'));assert(!sent[0].text.includes('alert(1)'));assert.equal(sent[0].subject,'Confirmação');
  globalThis.fetch=async()=>new Response('unavailable',{status:503});await assert.rejects(receiver.email(msg(),env),/temporarily/);
  assert.equal(plainMail('<p>A &amp; B</p>'),'A & B');
+});
+
+async function session(env, person) {
+ const raw=(person.id===alice.id?'a':'b').repeat(43);
+ await mutate(env.DB,'test',crypto.randomUUID(),'session',s=>{s.people.find(p=>p.id===person.id).credentialVersion='test-version';});
+ await env.DB.prepare('INSERT INTO auth_sessions(token_hash,user_id,credential_version,expires,csrf) VALUES(?,?,?,?,?)').bind(digest(raw),person.id,'test-version',Date.now()+60000,'csrf-test').run();
+ return '__Host-big-session='+raw;
+}
+
+test('multipart email travels from receiver through storage to isolated HTML with the complete code, CID images and attachments',async t=>{
+ const env=await fixture(),box=await createMailbox(env,alice,domain),cookie=await session(env,alice),bobCookie=await session(env,bob);
+ const raw=richEmail({padding:'<p>'+('Conteúdo completo. '.repeat(6500))+'</p>',extraHtml:'<script>parent.document.body.textContent="hacked"</script><form action="/api/command"><input name="x"></form>'});
+ t.mock.method(globalThis,'fetch',async(url,options)=>worker.fetch(new Request(url,options),env));
+ const message=()=>({from:'sender@example.net',to:'contato@example.com',rawSize:Buffer.byteLength(raw),raw:new Response(raw).body,setReject(reason){assert.fail(reason);}});
+ await receiver.email(message(),env);await receiver.email(message(),env);
+ const list=await inbox(env,alice,box.id);assert.equal(list.messages.length,1);
+ const id=list.messages[0].id;
+ const read=await worker.fetch(new Request(env.APP_ORIGIN+'/api/mail-message',{method:'POST',headers:{Cookie:cookie,Origin:env.APP_ORIGIN,'Content-Type':'application/json','x-csrf-token':'csrf-test'},body:JSON.stringify({id})}),env);
+ assert.equal(read.status,200);const detail=(await read.json()).message;
+ assert.equal(detail.hasHtml,true);assert.equal(detail.sender_name,'Empresa de exemplo');assert.match(detail.body,/246810/);assert(detail.body.length>100000);assert(!detail.body.includes('checkpoint'));assert(!('html' in detail));assert(detail.attachments.every(a=>!('content' in a)));
+ const get=(path,auth=cookie)=>worker.fetch(new Request(env.APP_ORIGIN+path,{headers:{Cookie:auth}}),env);
+ const response=await get('/api/mail-content?id='+id),html=await response.text();
+ assert.equal(response.status,200);assert.match(html,/<strong>Código de confirmação<\/strong>/);assert.match(html,/246810/);assert.match(html,/data:image\/png;base64,/);assert(!html.includes('cid:logo'));assert(!html.includes('<script'));assert(!html.includes('<form'));assert.match(html,/font-size:26px/);assert.match(html,/target="_blank" rel="noopener noreferrer"/);
+ const csp=response.headers.get('content-security-policy');assert.match(csp,/default-src 'none'/);assert.match(csp,/sandbox allow-popups allow-popups-to-escape-sandbox/);assert(!csp.includes('allow-scripts'));assert(!csp.includes('allow-same-origin'));assert.equal(response.headers.get('cache-control'),'no-store');assert.equal(response.headers.get('x-frame-options'),'SAMEORIGIN');
+ const file=detail.attachments.find(a=>a.filename==='instrucoes.txt');assert.equal(file.inline,false);
+ const download=await get('/api/mail-attachment?id='+id+'&index='+file.index);
+ assert.equal(download.status,200);assert.match(download.headers.get('content-disposition'),/^attachment;/);assert.equal(download.headers.get('content-type'),'application/octet-stream');assert.equal(await download.text(),'Arquivo de teste.');
+ for(const path of ['/api/mail-content?id='+id,'/api/mail-attachment?id='+id+'&index=0']){assert.equal((await get(path,'')).status,401);assert.equal((await get(path,bobCookie)).status,403);}
+ await mutate(env.DB,'test',crypto.randomUUID(),'disable',s=>{s.people.find(p=>p.id===alice.id).accessEnabled=false;});
+ assert.equal((await get('/api/mail-content?id='+id)).status,401);
+});
+
+test('email HTML drops executable and local-resource content while preserving safe formatting',()=>{
+ const dirty='<base href="https://evil.example"><meta http-equiv="refresh" content="0;url=https://evil.example"><script>alert(1)</script><style>@import url(https://evil.example)</style><iframe src="/api/state"></iframe><object data="x"></object><svg onload="alert(1)"><text>bad</text></svg><math><mi>bad</mi></math><form action="/api/command"><input></form><a href="java&#x73;cript:alert(1)" onclick="bad()">Link</a><a href="/api/state">Local</a><img src="/api/command" onerror="bad()"><img src="data:image/svg+xml;base64,PHN2Zz4="><img src="cid:logo"><img src="https://images.example/logo.png"><p style="color:#123456;background-image:url(https://evil.example);position:fixed;font-size:18px">Texto <b>em negrito</b></p>';
+ const clean=sanitizeMail(dirty,[{mimeType:'image/png',contentId:'<logo>',content:testImage}]);
+ assert(!/<(script|style|iframe|object|svg|math|form|input|base|meta)\b/i.test(clean));assert(!/onload|onerror|onclick|javascript|background-image|position:|\/api\//i.test(clean));assert(!clean.includes('image/svg'));assert.match(clean,/data:image\/png;base64,/);assert.match(clean,/https:\/\/images.example\/logo.png/);assert.match(clean,/color:#123456;font-size:18px/);assert.match(clean,/<b>em negrito<\/b>/);
+});
+
+test('old plain-text mail stays readable and payload limits remain specific to mail delivery',async()=>{
+ const env=await fixture(),box=await createMailbox(env,alice,domain);
+ await env.DB.prepare('INSERT INTO mail_messages(id,mailbox_id,sender,subject,body,received) VALUES(?,?,?,?,?,?)').bind('old',box.id,'sender@example.net','Legado','Texto anterior <b>literal</b>',Date.now()).run();
+ const old=await readMessage(env,alice,'old');assert.equal(old.hasHtml,false);assert.deepEqual(old.attachments,[]);assert.match(old.body,/<b>literal<\/b>/);
+ await assert.rejects(receiveMail(env,{to:'contato@example.com',from:'sender@example.net',deliveryId:'f'.repeat(64),subject:'Oversize',text:'x'.repeat(2*1024*1024+1)}),e=>e.status===400);
+ const large=await worker.fetch(new Request(env.APP_ORIGIN+'/api/login',{method:'POST',headers:{Origin:env.APP_ORIGIN,'Content-Type':'application/json'},body:JSON.stringify({username:'a',password:'x'.repeat(100001)})}),env);assert.equal(large.status,413);
 });

@@ -25,6 +25,7 @@
   },
   "dependencies": {
     "@neondatabase/serverless": "^1.2.0",
-    "postal-mime": "2.7.3"
+    "postal-mime": "2.7.3",
+    "sanitize-html": "2.18.2"
   }
 }

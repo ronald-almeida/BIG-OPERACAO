@@ -1,6 +1,6 @@
 # Recebimento de e-mails da Farm
 
-O painel mantém endereços no Neon e mensagens em `mail_messages`, consultadas em páginas de 50. A migration `0002_mail` é aditiva e aplicada pelo build. Os backups incluem mensagens; a restauração continua aceitando backups anteriores sem essa tabela.
+O painel mantém endereços no Neon e mensagens em `mail_messages`, consultadas em páginas de 50. As migrations `0002_mail` e `0003_mail_content` são aditivas e aplicadas pelo build. A segunda preserva HTML, nome do remetente e anexos. Os backups incluem esse conteúdo; a restauração aceita backups anteriores, inclusive os que contêm somente texto.
 
 ## Ativação
 
@@ -21,12 +21,15 @@ O painel mantém endereços no Neon e mensagens em `mail_messages`, consultadas 
 - Cada endereço possui regra exata; não é criado catch-all. Repetir uma sincronização reutiliza a regra da aplicação.
 - Administradores veem todas as caixas. Funcionários só veem caixas criadas por eles e só podem cadastrar endereços em domínios próprios ou vinculados a seus sites. Uma caixa não é reatribuída por tentativa de cadastro duplicado.
 - Preview não cria endereços nem altera regras de recebimento em produção.
-- Mensagens são exibidas como texto escapado, sem HTML executável, imagens externas ou anexos. Limite de entrada: 2 MB; texto armazenado: até 20 mil caracteres, com aviso de abreviação. Não há envio de mensagens pelo painel.
+- Mensagens novas abrem com HTML sanitizado, tabelas, estilos em linha, imagens HTTPS e imagens raster incorporadas por Content-ID (CID). O conteúdo fica em um iframe isolado, sem scripts, formulários ou acesso ao painel, com CSP própria e sem referrer. Links externos abrem em outra aba. Há uma opção de leitura em texto e download autenticado de anexos, sempre como arquivo, sem executar HTML/SVG na origem do painel. Não há envio de mensagens.
+- Limite de entrada: 2 MB no e-mail bruto, até 100 anexos e 4 MB no conteúdo JSON decodificado. Mensagens dentro desses limites preservam o conteúdo completo, sem a antiga abreviação de 20 mil caracteres. A versão HTML é prioritária, inclusive para gerar o texto alternativo quando o remetente envia apenas um placeholder em `text/plain`. URLs de imagens HTTP são atualizadas para HTTPS; imagens que não oferecem HTTPS podem não carregar.
+- E-mails recebidos antes da atualização continuam disponíveis como texto. HTML e anexos já descartados pelo receptor antigo não podem ser recuperados; é necessário solicitar o reenvio.
+- Publique primeiro o painel com a migration e depois o Worker de e-mail. O novo painel continua aceitando o payload antigo durante a atualização. A configuração e as regras existentes da Cloudflare são preservadas.
 - O Worker só confirma o recebimento após o servidor gravar a mensagem. Falhas temporárias propagam uma resposta SMTP de tentativa posterior. A deduplicação usa destinatário, remetente, Message-ID, data e conteúdo, sem cabeçalhos de transporte mutáveis. Mensagens idênticas com os mesmos metadados são tratadas como a mesma entrega.
 - Uma conta desativada perde o acesso às caixas, preservando suas mensagens para o administrador.
 
 ## Verificação
 
-`npm test` inclui permissões, paginação, deduplicação, webhook autenticado, MIME e conflitos de Cloudflare. Execute também `TEST_DATABASE=postgres node --test tests/mail.test.mjs` no shell apropriado. `wrangler deploy --config wrangler.mail.json --dry-run` valida o pacote sem publicar.
+`npm test` inclui permissões, paginação, deduplicação, webhook autenticado, MIME multipart (texto/HTML, CID e anexos), códigos após 100 mil caracteres, isolamento de conteúdo e conflitos de Cloudflare. A restauração PostgreSQL verifica HTML e anexos. Execute também `TEST_DATABASE=postgres node --test tests/mail.test.mjs` no shell apropriado. `wrangler deploy --config wrangler.mail.json --dry-run` valida o pacote sem publicar.
 
 Referências oficiais: [Email Routing](https://developers.cloudflare.com/api/resources/email_routing/), [handler de e-mail](https://developers.cloudflare.com/email-service/api/route-emails/email-handler/).

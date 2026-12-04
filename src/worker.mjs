@@ -6,7 +6,8 @@ import { farmCommand,publishCommand,connected } from './farm.mjs';
 import { externalFarm,attachFarm,externalFarmCommand } from './farm-bridge.mjs';
 import { renderFarm } from './farm/farm-render.mjs';
 import { lookupFarmCnpj } from './farm/farm-cnpj.mjs';
-import { mailConfigured, createMailbox, syncMailbox, inbox, readMessage, receiveMail } from './mail.mjs';
+import { mailConfigured, createMailbox, syncMailbox, inbox, readMessage, storedMessage, mailAttachment, receiveMail } from './mail.mjs';
+import { MAIL_BODY_LIMIT, mailDocument, mailContentHeaders } from './mail-content.mjs';
 
 const json=(data,status=200,headers={})=>Response.json(data,{status,headers:{'Cache-Control':'no-store',...headers}});
 function secure(response,panel=true){const r=new Response(response.body,response);for(const [k,v] of Object.entries({'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Permissions-Policy':'camera=(), microphone=(), geolocation=()','Strict-Transport-Security':'max-age=31536000'}))r.headers.set(k,v);if(panel){r.headers.set('X-Frame-Options','DENY');r.headers.set('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");}return r;}
@@ -46,7 +47,7 @@ async function api(request,env){
   if(path==='/api/health'&&method==='GET'){await env.DB.prepare('SELECT id FROM workspace WHERE id=1').first();return json({ok:true});}
   if(path==='/api/mail-receive'&&method==='POST'){
     assert(env.EMAIL_WEBHOOK_SECRET?.length>=32&&digest(request.headers.get('authorization')||'')===digest('Bearer '+env.EMAIL_WEBHOOK_SECRET),'Acesso não autorizado.',401);
-    return json(await receiveMail(env,await readBody(request)));
+    return json(await receiveMail(env,await readBody(request,MAIL_BODY_LIMIT)));
   }
   if(method!=='GET')originCheck(request,env);
   const {state}=await loadState(env.DB);
@@ -87,6 +88,8 @@ async function api(request,env){
   if(path==='/api/cnpj'&&method==='POST'){await throttle(env.DB,'cnpj:'+actor.id,10,60000);const d=await readBody(request);return json(await lookupFarmCnpj(d.cnpj));}
   if(path==='/api/mail-inbox'&&method==='GET')return json(await inbox(env,actor,url.searchParams.get('mailbox'),url.searchParams.get('before')||''));
   if(path==='/api/mail-message'&&method==='POST'){const d=await readBody(request);return json({message:await readMessage(env,actor,d.id)});}
+  if(path==='/api/mail-content'&&method==='GET')return new Response(mailDocument(await storedMessage(env,actor,url.searchParams.get('id'))),{headers:mailContentHeaders});
+  if(path==='/api/mail-attachment'&&method==='GET')return mailAttachment(env,actor,url.searchParams.get('id'),url.searchParams.get('index'));
   if(path==='/api/mailbox'&&method==='POST'){
     await throttle(env.DB,'mailbox:'+actor.id,20,60000);const d=await readBody(request);
     assert(env.VERCEL_ENV!=='preview','Ative e-mails somente no ambiente de produção.',409);
@@ -134,7 +137,7 @@ export default {
       const url=new URL(request.url);assert(env.APP_ORIGIN,'Configure o endereço do painel no servidor.',503);
       panel=url.origin===env.APP_ORIGIN;
       if(!panel)return secure(await publicFarm(request,env),false);
-      if(url.pathname.startsWith('/api/'))return secure(await api(request,env));
+      if(url.pathname.startsWith('/api/'))return secure(await api(request,env),!['/api/mail-content','/api/mail-attachment'].includes(url.pathname));
       if(!['GET','HEAD'].includes(request.method))throw new HttpError(405,'Método não permitido.');
       if(!['/','/index.html','/app.js','/styles.css','/favicon.svg'].includes(url.pathname))throw new HttpError(404,'Não encontrado.');
       const r=await env.ASSETS.fetch(request);const out=secure(r);out.headers.set('Cache-Control','no-cache');return out;

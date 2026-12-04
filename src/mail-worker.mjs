@@ -12,17 +12,22 @@ export default {
     if (message.rawSize > 2 * 1024 * 1024) { message.setReject('Mensagem maior que o limite de 2 MB desta caixa.'); return; }
     const origin = new URL(env.APP_ORIGIN);
     if (origin.protocol !== 'https:' || origin.origin !== env.APP_ORIGIN || !(env.EMAIL_WEBHOOK_SECRET?.length >= 32)) throw Error('Email receiver is not configured');
-    const parsed = await PostalMime.parse(message.raw);
+    const parsed = await PostalMime.parse(message.raw, { attachmentEncoding: 'base64', maxNestingDepth: 50, maxHeadersSize: 256 * 1024 });
     const fullText = parsed.text || plainMail(parsed.html), from = message.from.slice(0,320), to = message.to.toLowerCase();
-    let text = fullText.slice(0,19500);
-    if (fullText.length > 19500) text += '\n\n[Mensagem abreviada por limite de tamanho.]';
-    if (parsed.attachments?.length) text += '\n\n[Esta caixa exibe somente o texto. Anexos não são armazenados.]';
+    // Some senders put only a placeholder in text/plain and the actual code in HTML.
+    const text = parsed.html ? plainMail(parsed.html) : fullText;
+    const attachments = parsed.attachments.map((a, index) => ({
+      filename: (a.filename || 'anexo-' + (index + 1)).slice(0, 255), mimeType: a.mimeType,
+      disposition: a.disposition, contentId: a.contentId || '', content: a.content,
+    }));
     // Transit headers change on SMTP redelivery. Use message content and sender metadata.
     const deliveryId = await sha256(JSON.stringify([to,from,parsed.messageId||'',parsed.date||'',parsed.subject||'',fullText,parsed.html||'']));
+    const body = JSON.stringify({ deliveryId, to, from, senderName: (parsed.from?.name || '').slice(0, 200), subject: (parsed.subject || '(Sem assunto)').slice(0,500), text, html: parsed.html || null, attachments });
+    if (attachments.length > 100 || new TextEncoder().encode(body).byteLength > 4 * 1024 * 1024) { message.setReject('Mensagem excede o limite de conteúdo desta caixa.'); return; }
     const response = await fetch(origin.origin + '/api/mail-receive', {
       method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(20000),
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer '+env.EMAIL_WEBHOOK_SECRET },
-      body: JSON.stringify({ deliveryId, to, from, subject: (parsed.subject || '(Sem assunto)').slice(0,500), text }),
+      body,
     });
     if (response.status === 404) { message.setReject('Endereço não cadastrado.'); return; }
     // Throw on temporary failures so Cloudflare returns a retryable SMTP response.

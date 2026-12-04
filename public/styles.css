@@ -152,6 +152,23 @@ body{margin:0;background:light-dark(#f4f6f9,#10151d);color-scheme:light dark}
 #big-operacao .bo-mailbox small{display:block;color:var(--bo-sub);margin-top:5px}
 #big-operacao .bo-mail-content{white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.7 inherit;margin:0;padding:22px}
 #big-operacao .bo-mail-subject{white-space:normal;max-width:300px}
+#big-operacao .bo-mail-layout>div{min-width:0}
+#big-operacao .bo-mail-heading{padding:22px 24px 18px;border-bottom:1px solid var(--bo-line);overflow-wrap:anywhere}
+#big-operacao .bo-mail-heading h3{font-size:20px;line-height:1.4;margin:0 0 20px}
+#big-operacao .bo-mail-sender{display:flex;align-items:center;gap:12px}
+#big-operacao .bo-mail-sender>div{min-width:0;flex:1}
+#big-operacao .bo-mail-sender small{display:block;color:var(--bo-sub);margin-top:3px}
+#big-operacao .bo-mail-sender time{font-size:12px;color:var(--bo-sub);align-self:flex-start}
+#big-operacao .bo-mail-avatar{display:grid;place-items:center;flex-shrink:0;width:40px;height:40px;border-radius:50%;background:var(--bo-gsoft);color:var(--bo-green);font-size:18px;font-weight:700}
+#big-operacao .bo-mail-tools{display:flex;gap:8px;padding:12px 24px;border-bottom:1px solid var(--bo-line)}
+#big-operacao .bo-mail-frame{display:block;width:100%;height:72vh;min-height:520px;border:0;background:#fff;color-scheme:light}
+#big-operacao .bo-mail-content{font-family:inherit;font-size:14px;line-height:1.7;max-height:75vh;overflow:auto}
+#big-operacao .bo-mail-attachments{padding:20px 24px;border-top:1px solid var(--bo-line)}
+#big-operacao .bo-mail-attachments>div{display:flex;flex-wrap:wrap;gap:10px;margin-top:12px}
+#big-operacao .bo-mail-file{display:block;max-width:100%;padding:12px 16px;border:1px solid var(--bo-line);border-radius:10px;color:var(--bo-text);text-decoration:none;overflow-wrap:anywhere}
+#big-operacao .bo-mail-file:hover{border-color:var(--bo-green)}
+#big-operacao .bo-mail-file small{display:block;color:var(--bo-sub);margin-top:4px}
+@media(max-width:900px){#big-operacao .bo-mail-layout{grid-template-columns:1fr}#big-operacao .bo-mail-sender{flex-wrap:wrap}#big-operacao .bo-mail-sender time{width:100%;padding-left:52px}#big-operacao .bo-mail-heading{padding:18px}#big-operacao .bo-mail-tools{padding:12px 18px}}
 @media(max-width:1100px){#big-operacao .bo-filters{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:700px){#big-operacao .bo-filters{grid-template-columns:repeat(2,minmax(0,1fr));padding:0 14px 14px}#big-operacao .bo-mail-layout{grid-template-columns:1fr}#big-operacao .bo-toolbar,#big-operacao .bo-filter-summary{padding-left:14px;padding-right:14px}#big-operacao h1{font-size:25px}}
 @media(max-width:560px){#big-operacao .bo-stat{padding:16px}#big-operacao .bo-stat.emphasis{padding-top:14px}#big-operacao .bo-stat-value{font-size:28px}#big-operacao .bo-stat-icon{display:none}#big-operacao .bo-filters select{font-size:16px}#big-operacao .bo-heading p{line-height:1.6}}

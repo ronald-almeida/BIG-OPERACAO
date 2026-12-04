@@ -6,8 +6,8 @@ function ui(){
  const root={addEventListener(){},querySelector(){return null},querySelectorAll(){return []}};
  const context={document:{getElementById:()=>root,addEventListener(){},hidden:false},setInterval(){},setTimeout(){},structuredClone,console};
  vm.createContext(context);
- const source=readFileSync(new URL('../public/app.js',import.meta.url),'utf8').replace('\ninitialize();','\nglobalThis.ui={accept,farmSites,farmDetail,farmById,farmCanEdit,refresh,view:()=>state.farm,events:()=>state.events,mutated:()=>changeEpoch++,select:id=>farmUI.view=id,setPage:p=>page=p};');
- vm.runInContext(source,context);return {app:context.ui,context};
+ const source=readFileSync(new URL('../public/app.js',import.meta.url),'utf8').replace('\ninitialize();','\nglobalThis.ui={accept,farmSites,farmDetail,farmById,farmCanEdit,refresh,mailMessageView,selectMail:()=>{page="farm";farmUI.tab="emails";mailUI.message={id:"test"};},view:()=>state.farm,events:()=>state.events,mutated:()=>changeEpoch++,select:id=>farmUI.view=id,setPage:p=>page=p};');
+ vm.runInContext(source,context);return {app:context.ui,context,root};
 }
 const response=(farm,id='alice')=>({user:{id,role:'employee',name:id},csrf:'test',now:Date.now(),state:{people:[{id,name:id}],bms:[],events:[],sessions:{},farm}});
 const farm=()=>({available:true,writable:true,fetchedAt:Date.now(),domains:[{id:'d',hostname:'example.com',active:true}],history:[],sites:['alice','bob'].map(owner=>({id:owner,owner,ownerName:owner,company:'Empresa '+owner,data:{cnpj:'123'},domain_id:'d',subdomain:owner,theme:'id01',status:'draft',version:1}))});
@@ -45,4 +45,14 @@ test('a slow refresh cannot overwrite a newer mutation response',async()=>{
  const pending=app.refresh();app.mutated();app.accept(response({...farm(),revision:2}));
  resolve({ok:true,json:async()=>response({...farm(),revision:1})});await pending;
  assert.equal(app.view().revision,2);
+});
+
+test('reading mail uses an isolated frame and background refresh preserves the reader and scroll position',async()=>{
+ const {app,context,root}=ui();app.accept(response(farm()));app.selectMail();
+ const rich=app.mailMessageView({id:'a'.repeat(64),subject:'<img onerror=bad()>',sender:'sender@example.com',received:Date.now(),hasHtml:true,body:'<script>bad()</script>',attachments:[]},{address:'contato@example.com'});
+ assert.match(rich,/sandbox="allow-popups allow-popups-to-escape-sandbox"/);assert(!rich.includes('allow-same-origin'));assert(!rich.includes('srcdoc='));assert(!rich.includes('<img onerror'));assert(!rich.includes('<script>'));assert.match(rich,/api\/mail-content\?id=/);
+ root.innerHTML=rich;context.fetch=async()=>({ok:true,json:async()=>response(farm())});
+ await app.refresh(true);assert.equal(root.innerHTML,rich);
+ const plain=app.mailMessageView({id:'old',subject:'Legado',sender:'sender@example.com',received:Date.now(),hasHtml:false,body:'<b>literal</b>',attachments:[]},{address:'contato@example.com'});
+ assert(!plain.includes('<iframe'));assert.match(plain,/&lt;b&gt;literal&lt;\/b&gt;/);
 });

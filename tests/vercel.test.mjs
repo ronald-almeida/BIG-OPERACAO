@@ -20,7 +20,7 @@ test('PostgreSQL migration is repeatable and refuses a modified applied migratio
   const sql={query:(text,args=[])=>({text,args,then:(a,b)=>pg.query(text,args).then(a,b)}),transaction:queries=>pg.transaction(async tx=>{const out=[];for(const q of queries)out.push(await tx.query(q.text,q.args));return out;})};
   try{
     await migrate(sql);await migrate(sql);
-    assert.equal((await pg.query('SELECT count(*)::int AS n FROM schema_migrations')).rows[0].n,2);
+    assert.equal((await pg.query('SELECT count(*)::int AS n FROM schema_migrations')).rows[0].n,3);
     await pg.query("UPDATE schema_migrations SET checksum='changed'");
     await assert.rejects(migrate(sql),/checksum mismatch/);
   }finally{await pg.close();}
@@ -69,6 +69,8 @@ test('PostgreSQL record backup restores vault with the separate original key',as
   const source=await database(), restored=await database(),env={VAULT_KEY:'a'.repeat(64)};
   const vault=await seal('recovery-secret','PRF-1',env);
   await mutate(source,'test',crypto.randomUUID(),'seed',s=>{s.profiles.push({id:'PRF-1',vault,meta:'backup-profile'});});
+  const files=JSON.stringify([{filename:'arquivo.txt',mimeType:'text/plain',content:'aGVsbG8='}]);
+  await source.prepare('INSERT INTO mail_messages(id,mailbox_id,sender,subject,body,received,html,sender_name,attachments) VALUES(?,?,?,?,?,?,?,?,?)').bind('mail-test','box-test','test@example.com','Teste','Código 246810',Date.now(),'<b>246810</b>','Empresa',files).run();
   const directory=await mkdtemp(join(tmpdir(),'big-operacao-backup-'));
   try {
     const path=join(directory,'backup.json');
@@ -78,6 +80,8 @@ test('PostgreSQL record backup restores vault with the separate original key',as
     await assert.rejects(restoreDatabase(restored,path,{...env,RESTORE_EMPTY_DATABASE:'yes'}),/must be empty/);
   } finally { await rm(join(directory,'backup.json'),{force:true}); await rmdir(directory); }
   const profile=(await loadState(restored)).state.profiles[0];
+  const message=await restored.prepare('SELECT * FROM mail_messages WHERE id=?').bind('mail-test').first();
+  assert.equal(message.html,'<b>246810</b>');assert.equal(message.attachments,files);assert.equal(message.sender_name,'Empresa');
   assert.equal(await unseal(profile.vault,profile.id,env),'recovery-secret');
   await assert.rejects(unseal(profile.vault,profile.id,{VAULT_KEY:'b'.repeat(64)}));
   assert.equal(postgresSql("SELECT '?' AS value WHERE id=?"),"SELECT '?' AS value WHERE id=$1");

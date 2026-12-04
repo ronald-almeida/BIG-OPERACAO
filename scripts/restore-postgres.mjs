@@ -13,7 +13,7 @@ const statements=[db.prepare("DO $restore$ BEGIN IF EXISTS(SELECT 1 FROM records
 statements.unshift(db.prepare('LOCK TABLE workspace,records,requests,auth_sessions,mail_messages IN ACCESS EXCLUSIVE MODE'));
 for(const r of backup.data.records)statements.push(db.prepare('INSERT INTO records(collection,id,data) VALUES(?,?,?)').bind(r.collection,r.id,r.data));
 for(const r of backup.data.requests)statements.push(db.prepare('INSERT INTO requests(id,actor,fingerprint,result,created) VALUES(?,?,?,?,?)').bind(r.id,r.actor,r.fingerprint,r.result,r.created));
-for(const r of backup.data.mail_messages||[])statements.push(db.prepare('INSERT INTO mail_messages(id,mailbox_id,sender,subject,body,received,read_at) VALUES(?,?,?,?,?,?,?)').bind(r.id,r.mailbox_id,r.sender,r.subject,r.body,r.received,r.read_at));
+for(const r of backup.data.mail_messages||[])statements.push(db.prepare('INSERT INTO mail_messages(id,mailbox_id,sender,subject,body,received,read_at,html,sender_name,attachments) VALUES(?,?,?,?,?,?,?,?,?,?)').bind(r.id,r.mailbox_id,r.sender,r.subject,r.body,r.received,r.read_at,r.html||null,r.sender_name||'',r.attachments||'[]'));
 statements.push(db.prepare('UPDATE workspace SET revision=?,mutation_id=? WHERE id=1').bind(backup.data.workspace[0].revision,backup.data.workspace[0].mutation_id));
 await db.batch(statements);
 console.log('Backup restaurado em banco vazio; cofre validado com a chave separada. Entre novamente nas contas.');

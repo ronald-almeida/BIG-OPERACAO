@@ -37,11 +37,11 @@ export async function unseal(value, id, env) {
   const plain = await crypto.subtle.decrypt({name:'AES-GCM',iv:Buffer.from(iv,'base64'),additionalData:new TextEncoder().encode(id)}, await vaultKey(env), Buffer.from(encrypted,'base64'));
   return new TextDecoder().decode(plain);
 }
-export async function readBody(request) {
+export async function readBody(request, limit = 100000) {
   assert((request.headers.get('content-type') || '').split(';')[0] === 'application/json', 'Envie JSON.', 415);
   const reader=request.body?.getReader(); assert(reader, 'Corpo obrigatório.');
   const chunks=[];let length=0;
-  while(true){const {done,value}=await reader.read();if(done)break;length+=value.length;if(length>100000){await reader.cancel();throw new HttpError(413,'Requisição muito grande.');}chunks.push(value);}
+  while(true){const {done,value}=await reader.read();if(done)break;length+=value.length;if(length>limit){await reader.cancel();throw new HttpError(413,'Requisição muito grande.');}chunks.push(value);}
   try {const data=JSON.parse(Buffer.concat(chunks).toString('utf8'));assert(data && typeof data==='object' && !Array.isArray(data),'JSON inválido.');return data;}
   catch(error){if(error instanceof HttpError)throw error;throw new HttpError(400,'JSON inválido.');}
 }

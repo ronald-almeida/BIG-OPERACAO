@@ -3,6 +3,7 @@ import { actorCheck, ownerCheck, event, id } from './domain.mjs';
 import { loadState, mutate } from './store.mjs';
 import { connected } from './farm.mjs';
 import { farmCF, farmZone } from './farm/cloudflare.mjs';
+import { MAIL_BODY_LIMIT, MAIL_PART_LIMIT } from './mail-content.mjs';
 
 export const mailConfigured = env => connected(env) && /^[a-z0-9-]{1,63}$/.test(env.EMAIL_WORKER_NAME || '') && env.EMAIL_WEBHOOK_SECRET?.length >= 32;
 export function mailAddress(local, hostname) {
@@ -98,24 +99,49 @@ export async function inbox(env, actor, mailboxId, cursor = '') {
   return { mailbox, messages, nextBefore: rows.results.length > 50 ? messages.at(-1).received+':'+messages.at(-1).id : null };
 }
 
-export async function readMessage(env, actor, messageId) {
+export async function storedMessage(env, actor, messageId) {
   const message = await env.DB.prepare('SELECT * FROM mail_messages WHERE id=?').bind(messageId).first();
   assert(message, 'Mensagem não encontrada.', 404);
   const { state } = await loadState(env.DB); actorCheck(state, actor);
   ownerCheck(state.mailboxes.find(m => m.id === message.mailbox_id), actor);
-  await env.DB.prepare('UPDATE mail_messages SET read_at=? WHERE id=?').bind(Date.now(), messageId).run();
   return message;
+}
+
+export async function readMessage(env, actor, messageId) {
+  const message = await storedMessage(env, actor, messageId);
+  await env.DB.prepare('UPDATE mail_messages SET read_at=? WHERE id=?').bind(Date.now(), messageId).run();
+  const { html, attachments, ...details } = message;
+  return { ...details, hasHtml: !!html, attachments: JSON.parse(attachments || '[]').map((a, index) => ({ index, filename: a.filename, mimeType: a.mimeType, size: Buffer.from(a.content, 'base64').length, inline: !!a.contentId && a.disposition !== 'attachment' })) };
+}
+
+export async function mailAttachment(env, actor, messageId, index) {
+  assert(/^\d{1,3}$/.test(index || ''), 'Anexo inválido.');
+  const message = await storedMessage(env, actor, messageId), attachment = JSON.parse(message.attachments || '[]')[Number(index)];
+  assert(attachment, 'Anexo não encontrado.', 404);
+  // Force downloads: HTML/SVG and other active files never run under the panel origin.
+  const filename = attachment.filename.replace(/[\x00-\x1f\x7f]/g, '_');
+  return new Response(Buffer.from(attachment.content, 'base64'), { headers: {
+    'Content-Type': 'application/octet-stream', 'Cache-Control': 'no-store',
+    'Content-Disposition': "attachment; filename=\"anexo\"; filename*=UTF-8''" + encodeURIComponent(filename).replace(/['()*]/g, c => '%' + c.charCodeAt(0).toString(16)),
+    'Content-Security-Policy': "default-src 'none'; sandbox", 'X-Content-Type-Options': 'nosniff',
+  } });
 }
 
 export async function receiveMail(env, data) {
   assert(typeof data.to === 'string' && typeof data.deliveryId === 'string' && /^[a-f0-9]{64}$/.test(data.deliveryId), 'Mensagem inválida.');
-  assert(typeof data.from === 'string' && data.from.length <= 320 && typeof data.subject === 'string' && data.subject.length <= 500 && typeof data.text === 'string' && data.text.length <= 20000, 'Mensagem inválida.');
+  assert(typeof data.from === 'string' && data.from.length <= 320 && typeof data.subject === 'string' && data.subject.length <= 500 && typeof data.text === 'string' && data.text.length <= MAIL_PART_LIMIT, 'Mensagem inválida.');
+  assert(data.html == null || (typeof data.html === 'string' && data.html.length <= MAIL_PART_LIMIT), 'HTML inválido.');
+  assert(data.senderName == null || (typeof data.senderName === 'string' && data.senderName.length <= 200), 'Remetente inválido.');
+  const attachments = data.attachments || [];
+  assert(Array.isArray(attachments) && attachments.length <= 100, 'Anexos inválidos.');
+  for (const a of attachments) assert(a && typeof a.filename === 'string' && a.filename.length <= 255 && typeof a.mimeType === 'string' && /^[a-z0-9.+-]+\/[a-z0-9.+-]+$/i.test(a.mimeType) && a.mimeType.length <= 128 && typeof a.content === 'string' && a.content.length <= MAIL_BODY_LIMIT && /^(?:[a-z0-9+/]{4})*(?:[a-z0-9+/]{2}==|[a-z0-9+/]{3}=)?$/i.test(a.content) && (!a.contentId || (typeof a.contentId === 'string' && a.contentId.length <= 512)) && [null, undefined, 'inline', 'attachment'].includes(a.disposition), 'Anexo inválido.');
+  assert(Buffer.byteLength(JSON.stringify(data)) <= MAIL_BODY_LIMIT, 'Mensagem muito grande.', 413);
   const address = data.to.toLowerCase(), { state } = await loadState(env.DB);
   const box = state.mailboxes.find(m => m.address === address);
   // Pending boxes accept delivery during the brief interval between rule creation and sync.
   assert(box, 'Endereço não cadastrado.', 404);
   const messageId = digest(address + '\0' + data.deliveryId);
-  await env.DB.prepare('INSERT INTO mail_messages(id,mailbox_id,sender,subject,body,received,read_at) VALUES(?,?,?,?,?,?,NULL) ON CONFLICT(id) DO NOTHING')
-    .bind(messageId, box.id, data.from, data.subject, data.text, Date.now()).run();
+  await env.DB.prepare('INSERT INTO mail_messages(id,mailbox_id,sender,subject,body,received,read_at,html,sender_name,attachments) VALUES(?,?,?,?,?,?,NULL,?,?,?) ON CONFLICT(id) DO NOTHING')
+    .bind(messageId, box.id, data.from, data.subject, data.text, Date.now(), data.html || null, data.senderName || '', JSON.stringify(attachments)).run();
   return { ok: true };
 }
